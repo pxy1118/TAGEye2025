@@ -1,0 +1,24 @@
+{
+    "model_path": "../TAGEye2024/yolov8/best.pt",
+    "round_table_model_path": "../TAGEye2024/yolov8/round_table/best.pt",
+    "result_file_path": "resources/data/result.txt",
+    "camera": {
+        "color_resolution": [1920, 1080],
+        "depth_resolution": [640, 480],
+        "fps": 30
+    },
+    "detection": {
+        "table_size": 1000,
+        "mm_per_pixel": 0.55
+    },
+    "communication": {
+        "referee_box_ip": "192.168.1.66",
+        "referee_box_port": 6666,
+        "team_name": "TAGEye"
+    },
+    "ui": {
+        "update_interval": 30,
+        "auto_stop_seconds": 10
+    },
+    "debug": false
+}
