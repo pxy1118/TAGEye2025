@@ -1,0 +1,7 @@
+# TAGEye2025 项目依赖清单
+PySide6>=6.4.0
+numpy==1.26.4
+opencv-python>=4.5.0
+ultralytics>=8.0.0
+open3d>=0.16.0
+numba==0.59.1

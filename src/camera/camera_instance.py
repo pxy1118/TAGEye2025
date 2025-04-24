@@ -26,6 +26,11 @@ class CameraInstance:
 
     def __init__(self) -> None:
         """初始化相机控制实例"""
+        # 确保这些属性始终存在，避免后续调用缺失
+        self.pipeline = None
+        self.device = None
+        self.config = None
+
         self._queue_max_len = 2
         self._depth_image_queue = deque(maxlen=self._queue_max_len)
         self._depth_raw_image_queue = deque(maxlen=self._queue_max_len)
@@ -89,6 +94,11 @@ class CameraInstance:
         """
         启动帧更新线程
         """
+        # 如果相机初始化失败，则不启动更新线程
+        if self.pipeline is None:
+            print("相机未初始化或SDK导入失败，无法启动帧更新")
+            return
+
         self._update_thread = Thread(target=self._update_frame)
         self.auto_update_flag = True
         self._update_thread.start()
