@@ -6,6 +6,11 @@ YOLOv8目标检测模块
 import time
 import numpy as np
 import cv2
+import typing
+from typing_extensions import Self
+
+# 将 typing.Self 指向 typing_extensions.Self，避免 Plain typing.Self 错误
+typing.Self = Self
 
 try:
     from ultralytics import YOLO
@@ -92,6 +97,14 @@ class DetectModel:
             }
 
             return self.results
+        except TypeError as e:
+            # 处理 typing.Self 相关错误，降级为普通预测
+            if "Plain typing.Self is not valid" in str(e):
+                print(f"跟踪失败（{e}），降级为预测模式")
+                return self.predict(image)
+            else:
+                print(f"跟踪过程中出错: {e}")
+                return None
         except Exception as e:
             print(f"跟踪过程中出错: {e}")
             return None

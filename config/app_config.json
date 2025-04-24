@@ -1,6 +1,6 @@
 {
-    "model_path": "../TAGEye2024/yolov8/best.pt",
-    "round_table_model_path": "../TAGEye2024/yolov8/round_table/best.pt",
+    "model_path": "yolov8/best.pt",
+    "round_table_model_path": "yolov8/round_table/best.pt",
     "result_file_path": "resources/data/result.txt",
     "camera": {
         "color_resolution": [1920, 1080],
