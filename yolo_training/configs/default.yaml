@@ -1,0 +1,35 @@
+# YOLOv8训练默认配置
+task: detect  # detect, segment, classify, pose
+mode: train  # train, val, predict
+
+# 训练参数
+epochs: 100
+batch: 16
+imgsz: 640
+workers: 4
+device: 0  # cuda device, i.e. 0 or 0,1,2,3 or cpu
+optimizer: auto  # auto, SGD, Adam, AdamW
+patience: 50  # 早停轮数
+project: runs/train
+name: exp  # 实验名称
+exist_ok: false
+
+# 模型参数
+model: yolov8n.pt  # 预训练模型
+pretrained: true
+freeze: 0  # 冻结层数
+
+# 数据参数
+data: null  # 数据集YAML文件路径，需要在训练时提供
+
+# 增强参数
+augment: true  # 使用数据增强
+mosaic: 1.0  # 马赛克增强
+mixup: 0.0  # mixup增强
+
+# 回调函数
+callbacks:
+  - TensorBoard
+  - ModelCheckpoint
+  - EarlyStopping
+  - SaveBestModel
