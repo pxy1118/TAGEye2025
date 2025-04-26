@@ -1,0 +1,8 @@
+START
+Goal_ID=4;Goal_A=7.2;Goal_B=6.1;Goal_C=4
+Goal_ID=4;Goal_A=8.2;Goal_B=5.0;Goal_C=4
+Goal_ID=4;Goal_A=14.3;Goal_B=6.1;Goal_C=4
+Goal_ID=6;Goal_A=17.0;Goal_B=13.2;Goal_C=6
+Goal_ID=6;Goal_A=15.3;Goal_B=13.0;Goal_C=6
+Goal_ID=6;Goal_A=15.5;Goal_B=11.2;Goal_C=6
+END

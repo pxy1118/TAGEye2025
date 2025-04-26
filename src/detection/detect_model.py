@@ -69,45 +69,9 @@ class DetectModel:
             return None
 
     def track(self, image, tracker="botsort.yaml"):
-        """
-        使用YOLOv8模型进行目标跟踪
-
-        Args:
-            image: 输入图像，OpenCV格式(BGR)
-            tracker: 跟踪器类型，默认使用botsort
-
-        Returns:
-            跟踪结果
-        """
-        if self.model is None:
-            print("错误: 模型未正确加载，无法进行跟踪")
-            return None
-
-        try:
-            t1 = time.time()
-            self.results = self.model.track(
-                source=image, persist=True, tracker=tracker, verbose=False
-            )
-            t2 = time.time()
-
-            self.time_cost = {
-                "preprocess": 0,  # YOLOv8不提供细分的时间信息
-                "inference": (t2 - t1) * 1000,  # 转换为毫秒
-                "postprocess": 0,
-            }
-
-            return self.results
-        except TypeError as e:
-            # 处理 typing.Self 相关错误，降级为普通预测
-            if "Plain typing.Self is not valid" in str(e):
-                print(f"跟踪失败（{e}），降级为预测模式")
-                return self.predict(image)
-            else:
-                print(f"跟踪过程中出错: {e}")
-                return None
-        except Exception as e:
-            print(f"跟踪过程中出错: {e}")
-            return None
+        """Deprecated tracking method; use predict instead"""
+        # 直接调用预测接口，忽略track逻辑
+        return self.predict(image)
 
     def get_predict_pic(self):
         """

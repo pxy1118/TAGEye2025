@@ -125,7 +125,7 @@ class MainWindowController:
                 if self.model and self.cam_control:
                     color_image = self.cam_control.get_color_frame()
                     if color_image is not None:
-                        self.model.track(color_image)
+                        self.model.predict(color_image)
 
                 if self.round_table_model and self.cam_control:
                     color_image = self.cam_control.get_color_frame()
@@ -138,9 +138,11 @@ class MainWindowController:
                 return False
 
     def _open_cam(self):
-        """打开相机"""
+        """打开相机或视频源"""
         if self.cam_control is None:
-            self.cam_control = CameraInstance()
+            # 检查是否使用视频模式
+            video_config = self.config.get("video", {})
+            self.cam_control = CameraInstance(video_config)
 
         # 启动相机帧更新
         self.cam_control.start_update_frame()
@@ -243,17 +245,20 @@ class MainWindowController:
             成功标志，结果图像，螺栓字典，垫片字典
         """
         # 目标检测
-        self.model.track(image)
+        self.model.predict(image)
         ret = self.model.results
 
         # 获取检测结果
         boxes = ret[0].boxes
-        if boxes.id is None:
-            print("目标ID丢失")
-            return False, image, {}, {}
 
+        # 不再使用目标ID进行跟踪
         xyxys = boxes.xyxy  # 格式为(x1, y1, x2, y2)
         masks_xy = ret[0].masks.xy if hasattr(ret[0], "masks") else None
+
+        # 如果没有掩膜数据，则无法进行后续处理
+        if masks_xy is None:
+            print("警告: 没有掩膜数据，无法进行精确测量")
+            return False, image, {}, {}
 
         result_image = image.copy()
 
@@ -266,14 +271,22 @@ class MainWindowController:
                     self.table_detector.find_square_table(image, pcd)
                 )
                 self.cam_control.is_pcd_output = False
+
+                # 如果方桌检测失败，使用单位变换矩阵（原图像）
+                if not success:
+                    print("未检测到方桌，使用原始图像")
+                    import numpy as np
+
+                    self.perspective_matrix = np.eye(3, dtype=np.float32)
             else:  # 圆桌
                 success, table_axis, self.perspective_matrix = (
                     self.table_detector.find_round_table(image, self.round_table_model)
                 )
 
-            if not success:
-                print("未检测到桌面")
-                return False, image, {}, {}
+                # 圆桌检测仍然需要成功
+                if not success:
+                    print("未检测到圆桌")
+                    return False, image, {}, {}
 
         # 透视变换
         import cv2
@@ -292,6 +305,8 @@ class MainWindowController:
         # 遍历所有检测到的目标
         for i in range(len(boxes.cls)):
             target_type = boxes.cls[i]
+            # 直接使用索引作为目标ID
+            target_id = i
 
             # 处理螺栓
             if target_type == 0 and masks_xy is not None:
@@ -302,7 +317,7 @@ class MainWindowController:
 
                 # 测量螺栓
                 detected_object = self.object_measurement.measure_bolt(
-                    boxes.id[i],
+                    target_id,  # 使用索引作为ID
                     mask_xy_in_persp,
                     warped_image,
                     table_type=self.table_type,
@@ -345,7 +360,7 @@ class MainWindowController:
 
                 # 测量垫片
                 detected_object = self.object_measurement.measure_spacer(
-                    boxes.id[i],
+                    target_id,  # 使用索引作为ID
                     xyxy_persp,
                     mask_xy_in_persp,
                     warped_image,

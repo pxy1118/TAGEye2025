@@ -7,6 +7,11 @@
         "depth_resolution": [640, 480],
         "fps": 30
     },
+    "video": {
+        "enabled": false,
+        "video_path": "resources/video/output1.mp4",
+        "loop": true
+    },
     "detection": {
         "table_size": 1000,
         "mm_per_pixel": 0.55
@@ -20,5 +25,5 @@
         "update_interval": 30,
         "auto_stop_seconds": 10
     },
-    "debug": false
+    "debug": true
 }
