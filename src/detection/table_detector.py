@@ -7,7 +7,8 @@ import cv2
 import numpy as np
 import sys
 import os
-
+from itertools import combinations
+from copy import deepcopy
 sys.path.append(os.path.join(os.path.dirname(__file__), "../../"))
 from utils.custom_timer import CustomTimer
 from utils.image_utils import resize_image_by_scale
@@ -41,7 +42,7 @@ class TableDetector:
 
     def find_square_table(self, image, pcd=None):
         """
-        检测方形桌面
+       方形桌面检测
 
         Args:
             image: 输入图像
@@ -53,100 +54,124 @@ class TableDetector:
         with CustomTimer("方形桌面检测"):
             # 图像预处理
             gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-            blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+            _, thresholded = cv2.threshold(gray, 200, 255, cv2.THRESH_BINARY)
 
-            # 边缘检测
-            edges = cv2.Canny(blurred, 50, 150)
+            # 调试显示预处理结果
+            if self.debug:
+                self._show_grayscale(gray, "1. Gray Image")
+                self._show_grayscale(thresholded, "2. Thresholded Image")
 
             # 查找轮廓
             contours, _ = cv2.findContours(
-                edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+                thresholded, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
             )
 
-            # 如果未找到轮廓，返回失败
             if not contours:
                 print("未找到任何轮廓")
                 return False, None, None
 
-            # 按轮廓面积排序（从大到小）
-            contours = sorted(contours, key=cv2.contourArea, reverse=True)
+            # 筛选包含图像中心的轮廓
+            image_center = np.array([image.shape[1]/2, image.shape[0]/2])
+            valid_contours = []
+            for cnt in contours:
+                if cv2.pointPolygonTest(cnt, tuple(image_center), False) >= 0:
+                    valid_contours.append(cnt)
 
-            # 查找四边形轮廓
-            table_corners = {}
-            perspective_matrix = None
-
-            for contour in contours[:10]:  # 只检查最大的10个轮廓
-                # 轮廓近似
-                epsilon = 0.02 * cv2.arcLength(contour, True)
-                approx = cv2.approxPolyDP(contour, epsilon, True)
-
-                # 寻找四个顶点的轮廓（方形桌面）
-                if len(approx) == 4:
-                    # 确保轮廓是凸的
-                    if cv2.isContourConvex(approx):
-                        # 计算轮廓面积
-                        area = cv2.contourArea(approx)
-
-                        # 过滤太小的轮廓
-                        if area < image.shape[0] * image.shape[1] * 0.1:
-                            continue
-
-                        # 按顺时针排序点
-                        pts = np.float32([p[0] for p in approx])
-                        rect = self._order_points(pts)
-
-                        # 提取角点
-                        table_corners = {
-                            "top_left": rect[0],  # 左上
-                            "top_right": rect[1],  # 右上
-                            "bottom_right": rect[2],  # 右下
-                            "bottom_left": rect[3],  # 左下
-                        }
-
-                        # 计算透视变换矩阵
-                        src_points = np.float32(
-                            [
-                                table_corners["top_left"],
-                                table_corners["top_right"],
-                                table_corners["bottom_right"],
-                                table_corners["bottom_left"],
-                            ]
-                        )
-
-                        perspective_matrix = cv2.getPerspectiveTransform(
-                            src_points, DST_POINTS
-                        )
-
-                        # 找到可能的方形桌面后退出
-                        break
-
-            # 如果未找到合适的四边形，返回失败
-            if not table_corners:
-                print("未找到合适的方形桌面")
+            # 选择最大面积轮廓
+            if not valid_contours:
+                print("未找到有效轮廓")
                 return False, None, None
+            
+            largest_contour = max(valid_contours, key=cv2.contourArea)
 
-            # 调试：显示检测结果
+            # 多边形逼近和凸包处理
+            epsilon = 0.005 * cv2.arcLength(largest_contour, True)
+            approx = cv2.approxPolyDP(largest_contour, epsilon, True)
+            hull = cv2.convexHull(approx)
+            corners = [point[0] for point in hull]
+
+            # 调试显示轮廓处理结果
             if self.debug:
-                debug_image = image.copy()
-                for name, point in table_corners.items():
-                    cv2.circle(
-                        debug_image, tuple(point.astype(int)), 5, (0, 0, 255), -1
-                    )
-                    cv2.putText(
-                        debug_image,
-                        name,
-                        tuple(point.astype(int)),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        1,
-                        (0, 255, 255),
-                        2,
-                    )
+                contour_img = image.copy()
+                cv2.drawContours(contour_img, [hull], -1, (0,255,0), 3)
+                self._show_grayscale(contour_img, "3. Contour Processing")
 
-                debug_image = resize_image_by_scale(debug_image, 0.5)
-                cv2.imshow("方形桌面检测", debug_image)
-                cv2.waitKey(1)
+            # 角点数量处理
+            if len(corners) < 4:
+                print("角点数量不足")
+                return False, None, None
+            
+            # 处理多余角点（组合选择最大面积四边形）
+            if len(corners) > 4:
+                max_area = 0
+                best_corners = []
+                for comb in combinations(corners, 4):
+                    ordered = self._order_points(np.array(comb))
+                    area = cv2.contourArea(ordered)
+                    if area > max_area:
+                        max_area = area
+                        best_corners = ordered
+                corners = best_corners
+            else:
+                corners = self._order_points(np.array(corners))
 
-            return True, table_corners, perspective_matrix
+            # 角点排序和命名
+            table_corners = self._sort_corners(corners)
+
+            # 计算透视变换矩阵
+            src_points = np.float32([
+                table_corners["top_left"],
+                table_corners["top_right"],
+                table_corners["bottom_right"],
+                table_corners["bottom_left"]
+            ])
+
+            M = cv2.getPerspectiveTransform(src_points, DST_POINTS)
+
+            # 调试显示
+            if self.debug:
+                debug_img = image.copy()
+                # 显示角点标注
+                for name, pt in table_corners.items():
+                    x, y = pt.astype(int)
+                    cv2.circle(debug_img, (x, y), 10, (0,0,255), -1)
+                    cv2.putText(debug_img, name, (x-30,y-10), 
+                              cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0,255,255), 2)
+                self._show_grayscale(debug_img, "4. Corner Annotation")
+                
+                # 显示透视变换结果
+                warped = cv2.warpPerspective(debug_img, M, (TABLE_SIZE, TABLE_SIZE))
+                self._show_grayscale(warped, "5. Warped Result")
+
+            return True, table_corners, M
+
+    def _show_grayscale(self, image, title):
+        """统一处理灰度图显示"""
+        if len(image.shape) == 3:
+            display_img = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        else:
+            display_img = image
+            
+        resized = resize_image_by_scale(display_img, 0.7)
+        cv2.imshow(title, resized)
+        cv2.waitKey(1)
+
+    def _sort_corners(self, corners):
+        """按顺时针排序并命名角点"""
+        # 计算中心点
+        center = np.mean(corners, axis=0)
+        
+        # 按极角排序
+        sorted_corners = sorted(corners, 
+                               key=lambda p: np.arctan2(p[1]-center[1], p[0]-center[0]))
+        print(sorted_corners)
+        # 命名规则
+        return {
+            "top_left": sorted_corners[0],
+            "top_right": sorted_corners[1],
+            "bottom_right": sorted_corners[2],
+            "bottom_left": sorted_corners[3]
+        }
 
     def find_round_table(self, image, round_table_model=None):
         """
@@ -362,5 +387,5 @@ class TableDetector:
         diff = np.diff(pts, axis=1)
         rect[1] = pts[np.argmin(diff)]  # 右上
         rect[3] = pts[np.argmax(diff)]  # 左下
-
+        print(rect)
         return rect

@@ -5,13 +5,12 @@
 
 import os
 import sys
-import time
 from collections import defaultdict
 from queue import Queue
 from PySide6.QtWidgets import QMainWindow, QApplication
 from PySide6.QtCore import QTimer, QStringListModel, Signal, QObject
 from PySide6.QtGui import Qt
-
+import matplotlib.pyplot as plt
 # 添加项目根目录到Python路径
 sys.path.append(os.path.join(os.path.dirname(__file__), "../.."))
 
@@ -22,7 +21,6 @@ from src.detection.detect_model import DetectModel
 from src.detection.table_detector import TableDetector
 from src.measurement.object_measurement import ObjectMeasurement, DetectedObject
 from src.communication.referee_communicator import RefereeBoxCommunicator
-
 
 class MainWindowController:
     """主窗口控制器类，处理UI事件和业务逻辑"""
@@ -103,10 +101,10 @@ class MainWindowController:
         self.communicator = RefereeBoxCommunicator()
 
         # 初始化桌面检测器
-        self.table_detector = TableDetector(debug=False)
+        self.table_detector = TableDetector(debug=True)
 
         # 初始化目标测量器
-        self.object_measurement = ObjectMeasurement(debug=False)
+        self.object_measurement = ObjectMeasurement(debug=True)
 
         # 设置UI状态
         self.ui.labelStatus.setText("状态: 已就绪")
@@ -207,15 +205,14 @@ class MainWindowController:
         # 如果检测已启动，进行目标检测和测量
         if self._is_detect_started and color_image is not None:
             with CustomTimer("处理图像"):
-                success, result_image, bolt_dict, spacer_dict = self._process_image(
+                success, result_image, self.bolt_dict, self.spacer_dict = self._process_image(
                     color_image
                 )
 
             if not success:
                 show_pic_in_label(self.ui.labelResultImage, color_image)
                 return
-
-            # 输出检测结果
+                
             self._output_results(self.best_bolt, self.best_spacer)
 
             # 显示检测结果图像
@@ -250,8 +247,10 @@ class MainWindowController:
 
         # 获取检测结果
         boxes = ret[0].boxes
-
-        # 不再使用目标ID进行跟踪
+        if (ret[0].boxes is None) or (len(ret[0].boxes) == 0):
+            print("未检测到目标")
+            return False, image, {}, {}
+        
         xyxys = boxes.xyxy  # 格式为(x1, y1, x2, y2)
         masks_xy = ret[0].masks.xy if hasattr(ret[0], "masks") else None
 
@@ -264,33 +263,21 @@ class MainWindowController:
 
         # 检测桌面并进行透视变换
         if self.perspective_matrix is None:
-            if self.table_type == 0:  # 方桌
-                self.cam_control.is_pcd_output = True
-                pcd = self.cam_control.get_pcd_color_frame()
-                success, table_corners, self.perspective_matrix = (
-                    self.table_detector.find_square_table(image, pcd)
-                )
-                self.cam_control.is_pcd_output = False
+            self.cam_control.is_pcd_output = True
+            pcd = self.cam_control.get_pcd_color_frame()
+            success, table_corners, self.perspective_matrix = (
+                self.table_detector.find_square_table(image, pcd)
+            )
+            self.cam_control.is_pcd_output = False
 
-                # 如果方桌检测失败，使用单位变换矩阵（原图像）
-                if not success:
-                    print("未检测到方桌，使用原始图像")
-                    import numpy as np
+            # 如果方桌检测失败，使用单位变换矩阵（原图像）
+            if not success:
+                print("未检测到方桌，使用原始图像")
+                import numpy as np
 
-                    self.perspective_matrix = np.eye(3, dtype=np.float32)
-            else:  # 圆桌
-                success, table_axis, self.perspective_matrix = (
-                    self.table_detector.find_round_table(image, self.round_table_model)
-                )
+            self.perspective_matrix = np.eye(3, dtype=np.float32)
 
-                # 圆桌检测仍然需要成功
-                if not success:
-                    print("未检测到圆桌")
-                    return False, image, {}, {}
-
-        # 透视变换
-        import cv2
-
+        import cv2       # 透视变换
         warped_image = cv2.warpPerspective(
             image, self.perspective_matrix, (image.shape[1], image.shape[0])
         )
@@ -305,7 +292,6 @@ class MainWindowController:
         # 遍历所有检测到的目标
         for i in range(len(boxes.cls)):
             target_type = boxes.cls[i]
-            # 直接使用索引作为目标ID
             target_id = i
 
             # 处理螺栓
@@ -317,7 +303,7 @@ class MainWindowController:
 
                 # 测量螺栓
                 detected_object = self.object_measurement.measure_bolt(
-                    target_id,  # 使用索引作为ID
+                    target_id,  
                     mask_xy_in_persp,
                     warped_image,
                     table_type=self.table_type,
@@ -326,7 +312,7 @@ class MainWindowController:
                 if detected_object is None:
                     continue
 
-                # 更新螺栓测量结果（取平均值）
+                # 更新螺栓测量结果
                 if self.cnt_bolt[detected_object.target_id] > 0:
                     count = self.cnt_bolt[detected_object.target_id]
                     detected_object.goal_a = (
@@ -409,9 +395,8 @@ class MainWindowController:
             bolt_dict: 螺栓字典
             spacer_dict: 垫片字典
         """
-        if not bolt_dict or not spacer_dict:
+        if not bolt_dict and not spacer_dict:
             return
-
         # 生成结果文本
         data_lines = []
 
@@ -419,14 +404,14 @@ class MainWindowController:
         for bolt in bolt_dict.values():
             if bolt.goal_c == 0:
                 continue
-            data_line = f"ID={bolt.class_id};A={bolt.goal_a:.1f};B={bolt.goal_b:.1f};C={bolt.goal_c}"
+            data_line = f"Goal_ID={bolt.class_id};Goal_A={bolt.goal_a:.1f};Goal_B={bolt.goal_b:.1f};Goal_C={bolt.goal_c}"
             data_lines.append(data_line)
 
         # 添加垫片数据
         for spacer in spacer_dict.values():
             if spacer.goal_c == 0:
                 continue
-            data_line = f"ID={spacer.class_id};A={spacer.goal_a:.1f};B={spacer.goal_b:.1f};C={spacer.goal_c}"
+            data_line = f"Goal_ID={spacer.class_id};Goal_A={spacer.goal_a:.1f};Goal_B={spacer.goal_b:.1f};Goal_C={spacer.goal_c}"
             data_lines.append(data_line)
 
         # 更新结果列表
@@ -450,7 +435,7 @@ class MainWindowController:
             file.write("END")
 
     def _start_square_detection(self):
-        """启动方桌检测"""
+        """启动第1轮检测"""
         self.perspective_matrix = None
         self.max_detect_num = 0
         self.best_bolt = None
@@ -462,7 +447,7 @@ class MainWindowController:
         self.ui.buttonStartSquareDetection.setEnabled(False)
         self.ui.buttonStartRoundDetection.setEnabled(False)
         self.ui.buttonStopDetection.setEnabled(True)
-        self.ui.labelStatus.setText("状态: 方桌检测中")
+        self.ui.labelStatus.setText("状态: 第一轮检测中")
 
         # 连接裁判盒并发送队伍信息
         self.communicator.connect()
@@ -472,7 +457,7 @@ class MainWindowController:
         QTimer.singleShot(10000, self._stop_detection)
 
     def _start_round_detection(self):
-        """启动圆桌检测"""
+        """启动第2轮检测"""
         self.perspective_matrix = None
         self.max_detect_num = 0
         self.best_bolt = None
@@ -484,7 +469,7 @@ class MainWindowController:
         self.ui.buttonStartSquareDetection.setEnabled(False)
         self.ui.buttonStartRoundDetection.setEnabled(False)
         self.ui.buttonStopDetection.setEnabled(True)
-        self.ui.labelStatus.setText("状态: 圆桌检测中")
+        self.ui.labelStatus.setText("状态: 第二轮检测中")
 
         # 连接裁判盒并发送队伍信息
         self.communicator.connect()
@@ -514,11 +499,8 @@ class MainWindowController:
 
     def _turn_table(self):
         """转动转台"""
-        if self.communicator:
-            self.communicator.connect()
-            self.communicator.send_data(3, "0000")
-            print("发送转动转台命令")
-
+        print("转动转台功能暂不可用！")
+            
     def close_application(self):
         """关闭应用程序的清理工作"""
         if self.cam_control:

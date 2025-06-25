@@ -25,5 +25,5 @@
         "update_interval": 30,
         "auto_stop_seconds": 10
     },
-    "debug": true
+    "debug": false
 }

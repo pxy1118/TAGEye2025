@@ -1,12 +1,6 @@
 # -*- coding: utf-8 -*-
+## QT界面代码版 修改请去.ui文件
 
-################################################################################
-## Form generated from reading UI file 'main_window.ui'
-##
-## Created by: Qt User Interface Compiler version 6.8.2
-##
-## WARNING! All changes made in this file will be lost when recompiling UI file!
-################################################################################
 
 from PySide6.QtCore import (QCoreApplication, QDate, QDateTime, QLocale,
     QMetaObject, QObject, QPoint, QRect,
@@ -258,8 +252,8 @@ class Ui_MainWindow(object):
         self.buttonOpenCam.setText(QCoreApplication.translate("MainWindow", u"\u6253\u5f00\u76f8\u673a", None))
         self.buttonCloseCam.setText(QCoreApplication.translate("MainWindow", u"\u5173\u95ed\u76f8\u673a", None))
         self.checkboxDepthAdd.setText(QCoreApplication.translate("MainWindow", u"\u6df1\u5ea6\u53e0\u52a0\u5f69\u8272\u56fe\u50cf", None))
-        self.buttonStartSquareDetection.setText(QCoreApplication.translate("MainWindow", u"\u65b9\u684c\u68c0\u6d4b", None))
-        self.buttonStartRoundDetection.setText(QCoreApplication.translate("MainWindow", u"\u5706\u684c\u68c0\u6d4b", None))
+        self.buttonStartSquareDetection.setText(QCoreApplication.translate("MainWindow", u"\u7b2c\u4e00\u8f6e\u68c0\u6d4b", None))
+        self.buttonStartRoundDetection.setText(QCoreApplication.translate("MainWindow", u"\u7b2c\u4e8c\u8f6e\u68c0\u6d4b", None))
         self.buttonStopDetection.setText(QCoreApplication.translate("MainWindow", u"\u505c\u6b62\u68c0\u6d4b", None))
         self.labelFPS.setText(QCoreApplication.translate("MainWindow", u"FPS: 0.0", None))
         self.labelStatus.setText(QCoreApplication.translate("MainWindow", u"\u72b6\u6001: \u5df2\u5c31\u7eea", None))
