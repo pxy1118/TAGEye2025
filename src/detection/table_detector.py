@@ -12,7 +12,7 @@ from copy import deepcopy
 sys.path.append(os.path.join(os.path.dirname(__file__), "../../"))
 from utils.custom_timer import CustomTimer
 from utils.image_utils import resize_image_by_scale
-
+import open3d as o3d
 
 # 透视变换的目标尺寸
 TABLE_SIZE = 1000  # 像素单位
@@ -39,14 +39,104 @@ class TableDetector:
             debug: 是否开启调试模式，开启后会显示调试信息和图像
         """
         self.debug = debug
+    def find_square_table_2(self,image, pcd_data):
+        # 分离坐标和颜色信息  
+        points = pcd_data[:, :3]  
+        pcd = pcd_data.reshape([image.shape[0], image.shape[1], -1])
+        
 
-    def find_square_table(self, image, pcd=None):
+        with CustomTimer("get_table_pcd"):
+
+            center_width = image.shape[1] // 8 
+            center_height = image.shape[0] // 8  
+    
+            # 计算矩形区域的左上角和右下角坐标  
+            center_x, center_y = image.shape[1] // 2, image.shape[0] // 2  
+            start_x, start_y = max(0, center_x - center_width // 2), max(0, center_y - center_height // 2)  
+            end_x, end_y = min(image.shape[1], center_x + center_width // 2), min(image.shape[0], center_y + center_height // 2)  
+    
+            # 创建一个与图像相同形状的掩码，但只在中心区域为True  
+            center_mask = np.zeros(image.shape[:2], dtype=np.bool_)  
+            center_mask[start_y:end_y, start_x:end_x] = True  
+    
+            # 使用掩码从点云数据中筛选出对应的点  
+            pcd_test_indices = np.where(center_mask.flatten())  # 将掩码展平为一维，并找到True的位置  
+            pcd_test_rgb = pcd_data[pcd_test_indices[0], :]  # 使用索引从pcd_data中选择点  
+            pcd_test = pcd_test_rgb[:, :3]  # 提取RGB点云中的坐标部分 
+            # pcd_test = pcd_data[:, :3]  # 提取RGB点云中的坐标部分 
+        with CustomTimer("treat_table_pcd"):
+            # 创建两个布尔数组，分别表示第三列的值大于600和小于1500
+            conf1 = pcd_test[:, 2] > 600
+            conf2 = pcd_test[:, 2] < 1500
+            # 将这两个条件组合起来（逻辑与），仅保留同时满足两个条件的行
+            mask = np.logical_and(conf1, conf2)
+
+            # 使用布尔索引来选择满足条件的行
+            pcd_table_filted_for_plane = pcd_test[mask]
+        with CustomTimer("convert_table_pcd"):
+            pcd_table_filted_for_plane = np.ascontiguousarray(pcd_table_filted_for_plane, dtype=np.float64)
+            pcd_table_o3d_vec = o3d.utility.Vector3dVector(pcd_table_filted_for_plane)
+            pcd_table_o3d = o3d.geometry.PointCloud()
+            pcd_table_o3d.points = pcd_table_o3d_vec
+
+        with CustomTimer("plane_seg"):
+            plane_model, inliers = pcd_table_o3d.segment_plane(
+                distance_threshold=0.1, ransac_n=10, num_iterations=100
+            )
+            a, b, c, d= plane_model
+            print(f"Plane equation: {a:.2f}x + {b:.2f}y + {c:.2f}z + {d:.2f} = 0") 
+        
+        # with CustomTimer("重新做数据准备"):
+        x0, y0, z0=pcd[center_y,center_x,:3]
+        conf1_for_table = pcd_data[:, 2] > z0 - 400
+        conf2_for_table = pcd_data[:, 2] < z0 + 400
+        # 将这两个条件组合起来（逻辑与），仅保留同时满足两个条件的行
+        mask_for_table = np.logical_and(conf1_for_table, conf2_for_table)
+        indices_masked=np.where(mask_for_table)[0]
+        
+        with CustomTimer("计算平面+筛选"):
+            plane_diff_bools = np.full([pcd_data.shape[0],], False)
+
+        with CustomTimer("索引"):
+            filted_data = pcd_data[mask_for_table][:, :3]
+        with CustomTimer("计算"):
+            plane_diff_value = np.abs(filted_data @ np.array([a,b,c]) + d)
+        with CustomTimer("筛选"):
+            plane_tolerance_indices = np.where(plane_diff_value<5)[0]
+            plane_diff_bools[indices_masked[plane_tolerance_indices]] = True
+            combined_mask = plane_diff_bools
+        
+        # with CustomTimer("筛出结果"):
+        inliers_points = points[combined_mask]  
+        
+        width = image.shape[1]  # 图像宽度
+        indices=np.where(combined_mask)[0]
+        row_indices = indices // width  # 使用整除来获取行索引  
+        col_indices = indices %  width   # 使用取模来获取列索引 
+        coordinates = np.column_stack((col_indices, row_indices)) 
+        corners = self.find_rectangle_corners(coordinates)
+    
+        table_corners = self._sort_corners(corners)
+        # 计算透视变换矩阵
+        src_points = np.float32([
+                table_corners["top_left"],
+                table_corners["top_right"],
+                table_corners["bottom_right"],
+                table_corners["bottom_left"]
+        ])
+
+        # 计算透视变换矩阵
+        M = cv2.getPerspectiveTransform(
+            src_points, DST_POINTS
+        )
+    
+        return True, table_corners, M
+    def find_square_table(self, image, threshold):
         """
        方形桌面检测
 
         Args:
             image: 输入图像
-            pcd: 点云数据（可选）
 
         Returns:
             成功标志，桌面角点坐标字典，透视变换矩阵
@@ -54,7 +144,13 @@ class TableDetector:
         with CustomTimer("方形桌面检测"):
             # 图像预处理
             gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-            _, thresholded = cv2.threshold(gray, 200, 255, cv2.THRESH_BINARY)
+
+
+            # OTSU
+            #_, thresholded = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            
+            # 直接二值化
+            _, thresholded = cv2.threshold(gray, threshold, 255, cv2.THRESH_BINARY)
 
             # 调试显示预处理结果
             if self.debug:
@@ -117,7 +213,6 @@ class TableDetector:
 
             # 角点排序和命名
             table_corners = self._sort_corners(corners)
-
             # 计算透视变换矩阵
             src_points = np.float32([
                 table_corners["top_left"],
@@ -164,7 +259,6 @@ class TableDetector:
         # 按极角排序
         sorted_corners = sorted(corners, 
                                key=lambda p: np.arctan2(p[1]-center[1], p[0]-center[0]))
-        print(sorted_corners)
         # 命名规则
         return {
             "top_left": sorted_corners[0],
@@ -387,5 +481,4 @@ class TableDetector:
         diff = np.diff(pts, axis=1)
         rect[1] = pts[np.argmin(diff)]  # 右上
         rect[3] = pts[np.argmax(diff)]  # 左下
-        print(rect)
         return rect

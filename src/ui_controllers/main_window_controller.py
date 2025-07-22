@@ -11,14 +11,16 @@ from PySide6.QtWidgets import QMainWindow, QApplication
 from PySide6.QtCore import QTimer, QStringListModel, Signal, QObject
 from PySide6.QtGui import Qt
 import matplotlib.pyplot as plt
+import numpy as np
 # 添加项目根目录到Python路径
 sys.path.append(os.path.join(os.path.dirname(__file__), "../.."))
 
 from utils.cv2qt_utils import show_pic_in_label
 from utils.custom_timer import CustomTimer
+from utils.image_utils import resize_image_by_scale
 from src.camera.camera_instance import CameraInstance
 from src.detection.detect_model import DetectModel
-from src.detection.table_detector import TableDetector
+from src.detection.table_detector import TableDetector 
 from src.measurement.object_measurement import ObjectMeasurement, DetectedObject
 from src.communication.referee_communicator import RefereeBoxCommunicator
 
@@ -56,7 +58,7 @@ class MainWindowController:
 
         self._fps_queue = Queue(5)
         self.fps = 0
-        self.table_type = 0  # 0: 方桌, 1: 圆桌
+        self.table_type = 0  
         self._is_detect_started = False
 
         # 检测结果
@@ -69,7 +71,8 @@ class MainWindowController:
         self.best_bolt = None
         self.best_spacer = None
         self.perspective_matrix = None
-
+        self.model = None
+        self.round_table_model = None
         # 初始化结果列表模型
         self.result_list_model = QStringListModel()
         self.ui.listViewResults.setModel(self.result_list_model)
@@ -101,10 +104,10 @@ class MainWindowController:
         self.communicator = RefereeBoxCommunicator()
 
         # 初始化桌面检测器
-        self.table_detector = TableDetector(debug=True)
+        self.table_detector = TableDetector(debug=self.config.get("debug",True))
 
         # 初始化目标测量器
-        self.object_measurement = ObjectMeasurement(debug=True)
+        self.object_measurement = ObjectMeasurement(debug=self.config.get("debug",True))
 
         # 设置UI状态
         self.ui.labelStatus.setText("状态: 已就绪")
@@ -120,11 +123,11 @@ class MainWindowController:
                 self.round_table_model = DetectModel(self.round_table_model_path)
 
                 # 预热模型
-                if self.model and self.cam_control:
+                if  self.model and self.cam_control:
                     color_image = self.cam_control.get_color_frame()
                     if color_image is not None:
                         self.model.predict(color_image)
-
+                print("*************successfully loaded models*************")
                 if self.round_table_model and self.cam_control:
                     color_image = self.cam_control.get_color_frame()
                     if color_image is not None:
@@ -230,7 +233,37 @@ class MainWindowController:
             # 未启动检测时显示彩色图像
             if color_image is not None:
                 show_pic_in_label(self.ui.labelResultImage, color_image)
-
+    def calculate_distance_variance_np(self,table_corners):
+        """
+        使用numpy计算四边形相邻顶点距离的方差
+    
+        参数:
+        table_corners: 包含四边形四个顶点坐标的字典，键为'top_left', 'top_right', 
+                      'bottom_right', 'bottom_left'，值为包含x,y坐标的数组或元组
+    
+        返回:
+            相邻顶点距离的方差
+        """
+        # 定义顶点顺序，确保相邻关系
+        order = ['top_left', 'top_right', 'bottom_right', 'bottom_left', 'top_left']
+    
+        # 提取坐标并转换为numpy数组
+        coords = np.array([table_corners[key] for key in order])
+    
+        # 计算相邻顶点的坐标差（向量）
+        diffs = coords[1:] - coords[:-1]
+    
+        # 计算每个相邻顶点对的距离（欧氏距离）
+        distances = np.linalg.norm(diffs, axis=1)
+    
+        # 计算方差
+        variance = np.var(distances)
+    
+        # 输出结果
+        print(f"相邻顶点距离: {distances}")
+        print(f"距离的方差: {variance}")
+    
+        return variance
     def _process_image(self, image):
         """
         处理图像，进行目标检测和测量
@@ -256,34 +289,46 @@ class MainWindowController:
 
         # 如果没有掩膜数据，则无法进行后续处理
         if masks_xy is None:
-            print("警告: 没有掩膜数据，无法进行精确测量")
+            print("警告: 没有掩膜数据，无法进行测量")
             return False, image, {}, {}
 
         result_image = image.copy()
 
+        table_corners = None
         # 检测桌面并进行透视变换
         if self.perspective_matrix is None:
             self.cam_control.is_pcd_output = True
             pcd = self.cam_control.get_pcd_color_frame()
-            success, table_corners, self.perspective_matrix = (
-                self.table_detector.find_square_table(image, pcd)
-            )
-            self.cam_control.is_pcd_output = False
-
-            # 如果方桌检测失败，使用单位变换矩阵（原图像）
-            if not success:
+            distance_variance = 10000000
+            distance_variance_k = -1
+            table_corners_use = None
+            perspective_matrix_use = None 
+            for k in range(120, 201, 1) :
+                success, table_corners, perspective_matrix = (
+                    self.table_detector.find_square_table(image, threshold=k)
+                )
+                if success:
+                    variance = self.calculate_distance_variance_np(table_corners)
+                    if distance_variance > variance:
+                        distance_variance = variance
+                        distance_variance_k = k
+                        table_corners_use = table_corners
+                        perspective_matrix_use = perspective_matrix
+                        print(f"当前最小方差: {distance_variance}，阈值: {k}")
+            # 如果方桌检测失败，使用原始图像
+            if distance_variance_k == -1:
                 print("未检测到方桌，使用原始图像")
                 import numpy as np
-
-            self.perspective_matrix = np.eye(3, dtype=np.float32)
-
-        import cv2       # 透视变换
+                self.perspective_matrix = np.eye(3, dtype=np.float32)
+            table_corners = table_corners_use
+            self.perspective_matrix = perspective_matrix_use
+            self.table_detector.find_square_table(image, threshold=distance_variance_k)
+        import cv2
         warped_image = cv2.warpPerspective(
-            image, self.perspective_matrix, (image.shape[1], image.shape[0])
+            image, self.perspective_matrix, (1000, 1000)
         )
-
+       
         # 处理检测到的目标
-        # 重置当前帧的计数器
         self.bolt_dict.clear()
         self.spacer_dict.clear()
         self.cnt_bolt.clear()
@@ -296,11 +341,11 @@ class MainWindowController:
 
             # 处理螺栓
             if target_type == 0 and masks_xy is not None:
+        
                 # 计算掩膜在透视变换后的坐标
                 mask_xy_in_persp = self.object_measurement.cal_mask_in_perspective(
                     masks_xy[i], self.perspective_matrix
                 )
-
                 # 测量螺栓
                 detected_object = self.object_measurement.measure_bolt(
                     target_id,  
@@ -338,15 +383,14 @@ class MainWindowController:
             elif target_type == 1 and masks_xy is not None:
                 # 计算边界框和掩膜在透视变换后的坐标
                 xyxy_persp = self.object_measurement.cal_box_in_perspective(
-                    xyxys[i].cpu().numpy(), self.perspective_matrix
+                    xyxys[i].numpy(), self.perspective_matrix
                 )
                 mask_xy_in_persp = self.object_measurement.cal_mask_in_perspective(
                     masks_xy[i], self.perspective_matrix
                 )
-
                 # 测量垫片
                 detected_object = self.object_measurement.measure_spacer(
-                    target_id,  # 使用索引作为ID
+                    target_id,  
                     xyxy_persp,
                     mask_xy_in_persp,
                     warped_image,

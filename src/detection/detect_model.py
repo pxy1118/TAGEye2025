@@ -7,10 +7,7 @@ import time
 import numpy as np
 import cv2
 import typing
-from typing_extensions import Self
 
-# 将 typing.Self 指向 typing_extensions.Self，避免 Plain typing.Self 错误
-typing.Self = Self
 
 try:
     from ultralytics import YOLO
@@ -36,7 +33,7 @@ class DetectModel:
             self.model = None
 
         self.results = None
-        self.time_cost = {"preprocess": 0, "inference": 0, "postprocess": 0}
+        self.time_cost = {"inference": 0}
 
     def predict(self, image):
         """
@@ -54,23 +51,17 @@ class DetectModel:
 
         try:
             t1 = time.time()
-            self.results = self.model.predict(source=image, verbose=False)
+            self.results = self.model.predict(source=image, show=False, save=False, iou=0.8)
             t2 = time.time()
-
             self.time_cost = {
-                "preprocess": 0,  # YOLOv8不提供细分的时间信息
                 "inference": (t2 - t1) * 1000,  # 转换为毫秒
-                "postprocess": 0,
             }
-
             return self.results
         except Exception as e:
             print(f"预测过程中出错: {e}")
             return None
 
     def track(self, image, tracker="botsort.yaml"):
-        """Deprecated tracking method; use predict instead"""
-        # 直接调用预测接口，忽略track逻辑
         return self.predict(image)
 
     def get_predict_pic(self):

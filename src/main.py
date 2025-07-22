@@ -43,21 +43,15 @@ def main():
     """主函数"""
     # 创建应用程序
     app = QApplication(sys.argv)
-    app.setApplicationName("TAGEye2025")
+    app.setApplicationName("TAGEye2025——2025钛合金狗眼队工业测量")
 
     # 加载配置文件
     config_path = os.path.join(root_dir, "config", "app_config.json")
     config = load_config(config_path)
 
-    # 确保资源目录存在
-    os.makedirs(os.path.join(root_dir, "resources", "data"), exist_ok=True)
-
     # 加载UI文件
     ui_path = os.path.join(root_dir, "ui", "main_window.ui")
     ui_file = QFile(ui_path)
-    if not ui_file.open(QIODevice.ReadOnly):
-        print(f"无法加载UI文件: {ui_path}")
-        return -1
 
     # 创建窗口
     loader = QUiLoader()
@@ -75,7 +69,6 @@ def main():
 
     # 运行应用程序
     return app.exec()
-
 
 if __name__ == "__main__":
     sys.exit(main())

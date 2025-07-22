@@ -10,7 +10,7 @@ def main():
         print("无法打开摄像头")
         return
 
-    # 加载YOLO模型（请根据实际路径调整）
+    # 加载YOLO模型
     model_path = os.path.join(os.getcwd(), "yolov8", "best.pt")
     model = DetectModel(model_path)
     if model.model is None:

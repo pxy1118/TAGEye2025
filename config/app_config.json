@@ -8,8 +8,8 @@
         "fps": 30
     },
     "video": {
-        "enabled": false,
-        "video_path": "resources/video/output1.mp4",
+        "enabled": true,
+        "video_path": "resources/video/test.mp4",
         "loop": true
     },
     "detection": {
@@ -22,8 +22,8 @@
         "team_name": "TAGEye"
     },
     "ui": {
-        "update_interval": 30,
-        "auto_stop_seconds": 10
+        "update_interval": 80,
+        "auto_stop_seconds": 3
     },
-    "debug": false
+    "debug": true
 }

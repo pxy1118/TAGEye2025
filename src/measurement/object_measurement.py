@@ -12,10 +12,9 @@ sys.path.append(os.path.join(os.path.dirname(__file__), "../../"))
 from utils.custom_timer import CustomTimer
 from utils.image_utils import resize_image_by_scale
 
-RECT_TABLE_LENGTH = 550  # 方桌的边长
+RECT_TABLE_LENGTH = 550  
 PTable_Len = 1000 
-RECT_LENGTH_PER_PIXEL = RECT_TABLE_LENGTH / PTable_Len  # 像素数与桌边长比例
-
+RECT_LENGTH_PER_PIXEL = RECT_TABLE_LENGTH / PTable_Len  
 
 class DetectedObject:
     """检测到的目标对象类"""
@@ -25,7 +24,7 @@ class DetectedObject:
         初始化检测到的目标对象
 
         Args:
-            target_id: 目标ID
+            target_id: 目标ID，用于区分不同的目标
             class_id: 区域ID
             goal_a: A测量值（长度）
             goal_b: B测量值（宽度）
@@ -50,7 +49,7 @@ class ObjectMeasurement:
             debug: 是否开启调试模式，开启后会显示调试信息和图像
         """
         self.debug = debug
-        self.MM_PER_PIXEL = 0.55  # 可按实际情况调整
+        self.MM_PER_PIXEL = RECT_LENGTH_PER_PIXEL
 
     def cal_box_in_perspective(self, xyxy, perspective_matrix):
         """
@@ -116,17 +115,13 @@ class ObjectMeasurement:
             transformed_points.append(transformed_point[:2])
 
         return np.array(transformed_points)
-    def pca_compute_axes(self, xy, warp_image, table_type):
+    def pca_compute_axes(self, xy, table_type,warped_image):
+        """使用PCA计算多边形的长轴和短轴方向"""
         # 计算质心
         centroid = np.mean(xy, axis=0)
 
         if table_type == 0:
-            zone_num = self._determine_type_r1(
-                centroid[0], 
-                centroid[1], 
-                warp_image.shape[1], 
-                warp_image.shape[0]
-            )
+            zone_num =  self.cal_zone(centroid,warped_image)
         else:
             zone_num = None  # 处理其他table_type的情况
 
@@ -146,10 +141,11 @@ class ObjectMeasurement:
         # 短轴方向通过长轴方向垂直获得
         short_axis_direction = np.array([-long_axis_direction[1], long_axis_direction[0]])
 
-        cv2.polylines(warp_image, [xy.astype(np.int32)], True, (0, 255, 0), 2)
+        cv2.polylines(warped_image, [xy.astype(np.int32)], True, (0, 255, 0), 2)
 
         return long_axis_direction, short_axis_direction, zone_num, centroid
     def line_intersection(self, slope1, intercept1, slope2, intercept2):
+        """计算两条直线的交点"""
         a1, c1 = slope1
         b1, d1 = intercept1
 
@@ -168,6 +164,7 @@ class ObjectMeasurement:
         return x, y
     
     def point_on_segment(self, point, segment):
+        """判断点是否在线段上"""
         x, y = point
         (x1, y1), (x2, y2) = segment
 
@@ -177,6 +174,7 @@ class ObjectMeasurement:
         return False
 
     def find_furthest_intersection(self, polygon, axis):
+        """计算多边形与指定轴的最远交点"""
         # 计算质心
         centroid = np.mean(polygon, axis=0)
 
@@ -220,14 +218,14 @@ class ObjectMeasurement:
             target_id: 目标ID
             mask_points: 掩膜点坐标数组（透视变换后）
             warped_image: 透视变换后的图像
-            table_type: 桌面类型（0为方形，1为圆形）
+            table_type: 桌面类型（0为方形，1为圆形，现在用作轮次，0->R1,1->R2）
 
         Returns:
             检测到的螺栓对象
         """
         with CustomTimer("螺栓尺寸测量"):
             try:
-                long_axis_direction, short_axis_direction, bolt_type, centroid = self.pca_compute_axes(xy,warped_image,table_type)
+                long_axis_direction, short_axis_direction, bolt_type, centroid = self.pca_compute_axes(xy,table_type,warped_image)
                 long_axis_length_pic, lap1, lap2 = self.find_furthest_intersection(
                     xy, long_axis_direction
                 )
@@ -237,21 +235,24 @@ class ObjectMeasurement:
                 )
                 if long_axis_length_pic is None or short_axis_length_pic is None:
                     return None
-                short_axis_length_pic = (
-                    short_axis_length_pic 
-                )
-
+                
                 LENGTH_PER_PIXEL = (
                     RECT_LENGTH_PER_PIXEL 
                 )
+                # 绘制螺栓检测结果图像
+                # 利用函数resize_image_by_scale调整图像大小
+                if self.debug:
+                    image_show = warped_image.copy()
+                    cv2.line(image_show, tuple(lap1.astype(int)), tuple(lap2.astype(int)), (0, 255, 0), 2)
+                    cv2.line(image_show, tuple(sap1.astype(int)), tuple(sap2.astype(int)), (0, 255, 0), 2)
+                    cv2.circle(image_show, tuple(centroid.astype(int)), 5, (0, 0, 255), -1)
+                    cv2.putText(image_show, f"ID: {target_id}", tuple(centroid.astype(int)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
+                    image_show = resize_image_by_scale(image_show, 1)
+                    cv2.imshow("bolt", image_show)
+                    cv2.waitKey(0)
 
                 goal_a = short_axis_length_pic * LENGTH_PER_PIXEL
                 goal_b = long_axis_length_pic * LENGTH_PER_PIXEL
-
-
-                # 获取图像尺寸
-                image_height, image_width = warped_image.shape[:2]
-                
 
                 # 创建螺栓对象
                 bolt = DetectedObject(
@@ -259,7 +260,7 @@ class ObjectMeasurement:
                     class_id=1,
                     goal_a=goal_a,
                     goal_b=goal_b,
-                    goal_c=bolt_type,  # 类型作为C值
+                    goal_c=bolt_type, 
                 )
 
 
@@ -283,202 +284,114 @@ class ObjectMeasurement:
         Returns:
             检测到的垫片对象
         """
-        if mask_points is None or len(mask_points) < 3:
-            print(f"垫片{target_id}的掩膜点数量不足")
-            return None
+        with CustomTimer("垫片尺寸测量"):
+            try:
+                padding = 5
+                xyxy_np = np.array(xyxy, dtype=np.float32)
+                xyxy_np[:2] -= padding
+                xyxy_np[2:] += padding
+                x1, y1, x2, y2 = xyxy_np.astype(np.int32)
+                center = np.array([(x1 + x2) // 2, (y1 + y2) // 2], dtype=np.int32)
+                zone_num = self.cal_zone(center, warped_image)
 
-        try:
-            # 创建掩膜图像
-            mask = np.zeros(warped_image.shape[:2], dtype=np.uint8)
-            points = np.int32([mask_points])
-            cv2.fillPoly(mask, points, 255)
-
-            # 提取掩膜区域
-            x1, y1, x2, y2 = map(int, xyxy)
+                # 检查边界框是否超出图像范围
+                if (x1 < 0 or y1 < 0 or x2 > warped_image.shape[1] or y2 > warped_image.shape[0]):
+                    print(f"垫片{target_id}的边界框超出图像范围: {xyxy}")
+                    return None
             
-            # 扩展边界框，确保包含整个目标
-            padding = 5
-            x1 = max(0, x1 - padding)
-            y1 = max(0, y1 - padding)
-            x2 = min(warped_image.shape[1], x2 + padding)
-            y2 = min(warped_image.shape[0], y2 + padding)
-
-            roi = warped_image[y1:y2, x1:x2]
-            mask_roi = mask[y1:y2, x1:x2]
-
-            if roi.size == 0 or mask_roi.size == 0:
-                print(f"垫片{target_id}的ROI区域为空")
-                return None
-
-            # 应用掩膜
-            spacer_roi = cv2.bitwise_and(roi, roi, mask=mask_roi)
-
-            # 1. 预处理（灰度图 + CLAHE均衡化）
-            gray_img = cv2.cvtColor(spacer_roi, cv2.COLOR_BGR2GRAY)
-            clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(10, 10))
-            gray_equalized = clahe.apply(gray_img)
+                # 截取垫片区域并转换为灰度
+                spacer_region = warped_image[y1:y2, x1:x2]
+                spacer_region = cv2.cvtColor(spacer_region, cv2.COLOR_BGR2GRAY)
             
-            # 调试：显示预处理结果
-            if self.debug:
-                cv2.imshow(f"垫片{target_id}-预处理", gray_equalized)
-                cv2.waitKey(1)
-
-            # 2. 二值化（反转二值图，垫片区域为白色）
-            _, binary = cv2.threshold(gray_equalized, 180, 255, cv2.THRESH_BINARY_INV)
+                # 获取垫片区域的尺寸
+                height, width = spacer_region.shape
             
-            # 3. 泛洪填充分割内外区域
-            # 填充外部区域（保留内部孔洞）
-            inner_img = self._flood_fill(binary, (0, 0), 255)
-            inner_img = cv2.bitwise_not(inner_img)  # 反色
+                # ===== 测量外径 =====
+                # 水平中心线
+                hori_line = spacer_region[height//2, :]
+                hori_diff = np.abs(np.diff(hori_line))
+                hori_threshold = 0.95 * np.max(hori_diff)
+                hori_edges = np.where(hori_diff > hori_threshold)[0]
+
+                # 垂直中心线
+                vert_line = spacer_region[:, width//2]
+                vert_diff = np.abs(np.diff(vert_line))
+                vert_threshold = 0.95 * np.max(vert_diff)
+                vert_edges = np.where(vert_diff > vert_threshold)[0]
             
-            # 填充内部区域（保留外部轮廓）
-            seed_point = (binary.shape[1] // 2, binary.shape[0] // 2)
-            outer_img = self._flood_fill(binary, seed_point, 255)
+                # 计算外径（取水平/垂直方向的最大跨度）
+                outer_h = hori_edges[-3] - hori_edges[2] if len(hori_edges) >= 4 else 0
+                outer_v = vert_edges[-3] - vert_edges[2] if len(vert_edges) >= 4 else 0
+                outer_diameter_pixels = max(outer_h, outer_v)
+                d_outer_mm = outer_diameter_pixels * RECT_LENGTH_PER_PIXEL
 
-            # 4. 形态学开操作去噪
-            inner_img = self._morph_open_treat(inner_img)
-            outer_img = self._morph_open_treat(outer_img)
+                # ===== 测量内径 =====
+                # 取中心区域（排除边缘干扰）
+                inner_region = spacer_region[height//4:3*height//4, width//4:3*width//4]
+                inner_height, inner_width = inner_region.shape
             
-            # 调试：显示分割结果
-            if self.debug:
-                cv2.imshow(f"垫片{target_id}-内部分割", inner_img)
-                cv2.imshow(f"垫片{target_id}-外部分割", outer_img)
-                cv2.waitKey(1)
-
-            # 5. 提取最大连通分量
-            inner_max = self._max_component_mask(inner_img)
-            outer_max = self._max_component_mask(outer_img)
+                # 水平中心线跳变点
+                inner_hori = inner_region[inner_height//2, :]
+                inner_hori_diff = np.abs(np.diff(inner_hori))
             
-            # 调试：显示连通分量
-            if self.debug:
-                cv2.imshow(f"垫片{target_id}-内部分量", inner_max)
-                cv2.imshow(f"垫片{target_id}-外部分量", outer_max)
-                cv2.waitKey(1)
-
-            inner_center, inner_radius = self._find_enclosing_circle(inner_max)  # 修改为返回圆心和半径
-            outer_center, outer_radius = self._find_enclosing_circle(outer_max)  # 修改为返回圆心和半径
-        
-            # 检查是否成功检测到圆
-            if inner_radius == 0 or outer_radius == 0:
-                print(f"垫片{target_id}的直径测量失败")
-                return None
-        
-            # 计算内外圆圆心的平均值
-            center_x = (inner_center[0] + outer_center[0]) / 2
-            center_y = (inner_center[1] + outer_center[1]) / 2
-        
-            inner_diameter = inner_radius * 2
-            outer_diameter = outer_radius * 2
-
-            # 计算实际尺寸（毫米）
-            outer_diameter_mm = outer_diameter * self.MM_PER_PIXEL
-            inner_diameter_mm = inner_diameter * self.MM_PER_PIXEL
-
-            image_height, image_width = warped_image.shape[:2]
-            
-            # 判断垫片类型（传入圆心平均值）
-            spacer_type = self._determine_type_r1(
-                center_x,
-                center_y,
-                image_height,
-                image_width,
-            )
-
-            spacer = DetectedObject(
-                    target_id = target_id,
-                    class_id = 2,
-                    goal_a=outer_diameter_mm,
-                    goal_b=inner_diameter_mm,
-                    goal_c=spacer_type,  # 类型作为C值
-                )
-
-            # 调试：显示测量结果
-            if self.debug:
-                debug_image = spacer_roi.copy()
-                center = (debug_image.shape[1]//2, debug_image.shape[0]//2)
+                if len(inner_hori_diff) > 0:
+                    inner_threshold = 0.5 * np.max(inner_hori_diff)
+                    inner_edges = np.where(inner_hori_diff > inner_threshold)[0]
                 
-                # 绘制内外圆
-                cv2.circle(
-                    debug_image, center, int(outer_diameter/2), (0, 255, 0), 2
+                    # 计算内径
+                    if len(inner_edges) >= 2:
+                        inner_diameter_pixels = inner_edges[-1] - inner_edges[0]
+                        print("内径计算成功")
+                    else:
+                        # 备用方案：使用外径比例估算
+                        inner_diameter_pixels = outer_diameter_pixels * 0.7
+                else:
+                    # 当无法检测跳变时使用备用方案
+                    inner_diameter_pixels = outer_diameter_pixels * 0.7
+            
+                d_inner_mm = inner_diameter_pixels * RECT_LENGTH_PER_PIXEL
+                
+                if self.debug:
+                    # 调试图片绘制
+                    image_show = warped_image.copy()
+                    cv2.rectangle(image_show, (x1, y1), (x2, y2), (0, 255, 0), 2)
+                    cv2.circle(image_show, tuple(center.astype(int)), 5, (0, 0, 255), -1)
+                    # 绘制外径和内径（使用d_outer_mm和d_inner_mm）
+                    cv2.circle(image_show, (center[0], center[1]), int(d_outer_mm / 2 / RECT_LENGTH_PER_PIXEL), (0, 255, 0), 2)
+                    cv2.circle(image_show, (center[0], center[1]), int(d_inner_mm / 2 / RECT_LENGTH_PER_PIXEL), (0, 0, 255), 2)
+                    cv2.putText(image_show, f"ID: {target_id}", tuple(center.astype(int)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
+                    image_show = resize_image_by_scale(image_show, 1)
+                    cv2.imshow("spacer", image_show)
+                    print(f"垫片{target_id}测量结果: 外径={d_outer_mm:.2f}mm, 内径={d_inner_mm:.2f}mm, 区域={zone_num}")
+
+                """           
+                # OTSU二值化
+                _, binary = cv2.threshold(spacer_region, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+                
+                # 显示图像
+                image_show = binary.copy()
+                cv2.rectangle(image_show, (0, 0), (binary.shape[1] - 1, binary.shape[0] - 1), (0, 255, 0), 2)
+                cv2.circle(image_show, tuple(center.astype(int)), 5, (0, 0, 255), -1)
+                cv2.putText(image_show, f"ID: {target_id}", tuple(center.astype(int)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
+                image_show = resize_image_by_scale(image_show, 2)
+                cv2.imshow("spacer", image_show)
+                """
+
+                
+                
+                spacer = DetectedObject(
+                    target_id=target_id,
+                    class_id=2,
+                    goal_a=d_inner_mm,
+                    goal_b=d_outer_mm,
+                    goal_c=zone_num,
                 )
-                cv2.circle(
-                    debug_image, center, int(inner_diameter/2), (255, 0, 0), 2
-                )
 
-                text = f"ID:{target_id} OD:{outer_diameter_mm:.2f}mm ID:{inner_diameter_mm:.2f}mm"
-                cv2.putText(
-                    debug_image,
-                    text,
-                    (5, 15),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.5,
-                    (255, 255, 0),
-                    1,
-                )
-
-                window_name = f"垫片{target_id}测量结果"
-                cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
-                cv2.resizeWindow(window_name, 400, 300)
-                cv2.imshow(window_name, debug_image)
-                cv2.waitKey(1)
-
-            return spacer
-
-        except Exception as e:
-            print(f"测量垫片{target_id}失败: {e}")
-            return None
-
-    def _flood_fill(self, binary, seed_point, fill_color):
-        """泛洪填充"""
-        filled_image = binary.copy()
-        cv2.floodFill(
-            filled_image,
-            None,
-            seed_point,
-            fill_color,
-            loDiff=0,
-            upDiff=128
-        )
-        return filled_image
-
-    def _morph_open_treat(self, binary):
-        """形态学开操作去噪"""
-        kernel = np.ones((3, 3), dtype=np.uint8)
-        return cv2.morphologyEx(binary, cv2.MORPH_OPEN, kernel)
-
-    def _max_component_mask(self, binary):
-        """提取最大连通分量"""
-        num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(
-            binary, connectivity=8, ltype=cv2.CV_32S
-        )
-        
-        if num_labels <= 1:
-            return np.zeros_like(binary)
-        
-        # 忽略背景(索引0)，找最大面积组件
-        max_label = 1
-        max_area = stats[1, cv2.CC_STAT_AREA]
-        for i in range(2, num_labels):
-            if stats[i, cv2.CC_STAT_AREA] > max_area:
-                max_area = stats[i, cv2.CC_STAT_AREA]
-                max_label = i
-        
-        mask = np.zeros_like(binary)
-        mask[labels == max_label] = 255
-        return mask
-
-    def _find_enclosing_circle(self, binary):
-        """检测最小外接圆，返回圆心和半径"""
-        contours, _ = cv2.findContours(
-            binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
-        )
-        if not contours:
-            return (0, 0), 0.0  # 返回默认圆心和半径s
+                return spacer   
+            except Exception as e:
+                print(f"测量垫片{target_id}失败: {e}")
+                return None
     
-        # 合并所有轮廓（处理可能的碎片）
-        all_contours = np.vstack(contours)
-        (x, y), radius = cv2.minEnclosingCircle(all_contours)
-        return (x, y), radius  # 返回圆心坐标和半径
     def _determine_type_r1(self, center_x, center_y, image_width, image_height):
         """
         根据质心的位置确定其所在的区域类型
@@ -512,4 +425,27 @@ class ObjectMeasurement:
         region_id = row * cols + col + 1
     
         return region_id
+    def cal_zone(self,point: np.ndarray,warped_image: np.ndarray) -> int:
+        """
+        计算目标点所在的区域。
+
+        Args:
+
+            point: 目标点的坐标 (x, y)
+            warped_image: 透视变换后的图像
+
+        Returns:
+            区域编号（1-25/1-4）
+        """
+        # 获取图像的宽度和高度
+        image_width, image_height = warped_image.shape[1], warped_image.shape[0]
+        # 计算目标点在透视变换后的图像中的坐标
+        center_x, center_y = point
+        # 根据目标点的位置确定其所在的区域类型
+        region_id = self._determine_type_r1(center_x, center_y, image_width, image_height)
+        # 调试：打印区域编号
+        if self.debug:
+            print(f"区域编号: {region_id}")
+        return region_id
+        
         
