@@ -202,14 +202,141 @@ class ObjectMeasurement:
             in_flag = self.point_on_segment((x_o, y_o), [start, end])
             if in_flag:
                 intersections.append([x_o, y_o])
-
+       
         intersections = np.array(intersections)
         if len(intersections) == 2:
             dis = np.linalg.norm(intersections[0] - intersections[1])
             return dis, intersections[0], intersections[1]
-        else:
-            return None, None, None
+        elif len(intersections) > 2:
+        # 计算每对点之间的欧氏距离
+        # 计算点之间的差值
+            differences = intersections[:, np.newaxis, :] - intersections[np.newaxis, :, :]
+
+        # 计算差值的平方
+            squared_distances = np.sum(differences**2, axis=-1)
+
+        # 计算欧氏距离
+            distances = np.sqrt(squared_distances)
+
+        # 获取距离最大值的索引
+            max_index = np.argmax(distances)
+
+        # 将索引转换成坐标
+            n_points = len(intersections)
+            row = max_index // n_points
+            col = max_index % n_points
+
+        # 获取距离最大值及对应的点坐标
+            max_distance = distances[row, col]
+            point1 = intersections[row]
+            point2 = intersections[col]
+
+            return max_distance, point1, point2
+        return None, None, None
+    def measure_along_line(self, image, pt1, pt2, num_points=100):
+        """
+        沿线段测量灰度值变化
+        
+        参数:
+            image: 灰度图像
+            pt1: 线段起点
+            pt2: 线段终点
+            num_points: 采样点数
+            
+        返回:
+            gray_values: 沿线的灰度值数组
+            positions: 沿线的位置数组
+        """
+        # 转换为浮点数
+        pt1 = np.array(pt1, dtype=np.float32)
+        pt2 = np.array(pt2, dtype=np.float32)
+        
+        # 计算线段方向和长度
+        direction = pt2 - pt1
+        length = np.linalg.norm(direction)
+        
+        if length == 0:
+            return np.zeros(num_points), np.linspace(0, 1, num_points)
+        
+        # 单位方向向量
+        unit_direction = direction / length
+        
+        # 生成采样点
+        t_values = np.linspace(0, length, num_points)
+        positions = []
+        gray_values = []
+        
+        # 获取图像尺寸
+        h, w = image.shape
+        
+        for t in t_values:
+            # 计算采样点坐标
+            point = pt1 + t * unit_direction
+            x, y = point
+            
+            # 检查是否在图像范围内
+            if 0 <= x < w and 0 <= y < h:
+                # 双线性插值获取灰度值
+                x0, y0 = int(np.floor(x)), int(np.floor(y))
+                x1, y1 = min(x0 + 1, w - 1), min(y0 + 1, h - 1)
+                
+                # 四个相邻像素
+                Ia = image[y0, x0]
+                Ib = image[y0, x1]
+                Ic = image[y1, x0]
+                Id = image[y1, x1]
+                
+                # 计算权重
+                wa = (x1 - x) * (y1 - y)
+                wb = (x - x0) * (y1 - y)
+                wc = (x1 - x) * (y - y0)
+                wd = (x - x0) * (y - y0)
+                
+                # 双线性插值
+                gray_value = wa * Ia + wb * Ib + wc * Ic + wd * Id
+                gray_values.append(gray_value)
+                positions.append(t)
+            else:
+                gray_values.append(0)
+                positions.append(t)
+        
+        return np.array(gray_values), np.array(positions)
     
+    def find_jump_points(self, gray_values, positions, threshold_ratio=0.2):
+        """
+        在灰度值数组中寻找跳变点
+        
+        参数:
+            gray_values: 灰度值数组
+            positions: 位置数组
+            min_distance: 最小跳变点间距(像素)
+            threshold_ratio: 跳变阈值比例
+            
+        返回:
+            jump_points: 检测到的跳变点位置
+        """
+        # 计算灰度差分
+        gray_diff = np.diff(gray_values)
+        abs_diff = np.abs(gray_diff)
+        
+        # 设置跳变阈值
+        max_diff = np.max(abs_diff)
+        threshold = max_diff * threshold_ratio
+        
+        # 找到所有超过阈值的跳变点
+        candidate_indices = np.where(abs_diff > threshold)[0]
+        
+        if len(candidate_indices) == 0:
+            return []
+        
+        jump_points = []
+
+        for i in range(len(candidate_indices)):
+            index = candidate_indices[i]
+
+            jump_points.append(positions[index])
+        
+        return jump_points    
     def measure_bolt(self, target_id, xy, warped_image, table_type=0):
         """
         测量螺栓的尺寸
@@ -225,6 +352,10 @@ class ObjectMeasurement:
         """
         with CustomTimer("螺栓尺寸测量"):
             try:
+                if len(warped_image.shape) == 3:
+                    gray_image = cv2.cvtColor(warped_image, cv2.COLOR_BGR2GRAY)
+                else:
+                    gray_image = warped_image
                 long_axis_direction, short_axis_direction, bolt_type, centroid = self.pca_compute_axes(xy,table_type,warped_image)
                 long_axis_length_pic, lap1, lap2 = self.find_furthest_intersection(
                     xy, long_axis_direction
@@ -235,7 +366,26 @@ class ObjectMeasurement:
                 )
                 if long_axis_length_pic is None or short_axis_length_pic is None:
                     return None
-                
+
+                gray_values, positions = self.measure_along_line(
+                    gray_image, sap1, sap2, num_points=1000
+                )
+            
+                # 寻找跳变点
+                jump_points = self.find_jump_points(gray_values, positions)
+            
+                # 计算螺栓宽度(短轴)
+                if len(jump_points) >= 2:
+                    # 取最远两个跳变点作为螺栓边缘
+                    min_jump = np.min(jump_points)
+                    max_jump = np.max(jump_points)
+                    # 计算跳变点之间的欧氏距离
+                    bolt_width_pixels = max_jump - min_jump
+                else:
+                    # 如果找不到足够的跳变点，使用原始测量值
+                    bolt_width_pixels = short_axis_length_pic
+                    print(f"螺栓{target_id}在短轴上检测到不足的跳变点，使用原始测量值")
+
                 LENGTH_PER_PIXEL = (
                     RECT_LENGTH_PER_PIXEL 
                 )
@@ -249,9 +399,9 @@ class ObjectMeasurement:
                     cv2.putText(image_show, f"ID: {target_id}", tuple(centroid.astype(int)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
                     image_show = resize_image_by_scale(image_show, 1)
                     cv2.imshow("bolt", image_show)
-                    cv2.waitKey(0)
+                    cv2.waitKey(1)
 
-                goal_a = short_axis_length_pic * LENGTH_PER_PIXEL
+                goal_a = bolt_width_pixels * LENGTH_PER_PIXEL
                 goal_b = long_axis_length_pic * LENGTH_PER_PIXEL
 
                 # 创建螺栓对象
@@ -262,7 +412,6 @@ class ObjectMeasurement:
                     goal_b=goal_b,
                     goal_c=bolt_type, 
                 )
-
 
                 return bolt
 
@@ -286,7 +435,7 @@ class ObjectMeasurement:
         """
         with CustomTimer("垫片尺寸测量"):
             try:
-                padding = 5
+                padding = 0
                 xyxy_np = np.array(xyxy, dtype=np.float32)
                 xyxy_np[:2] -= padding
                 xyxy_np[2:] += padding
@@ -308,20 +457,19 @@ class ObjectMeasurement:
             
                 # ===== 测量外径 =====
                 # 水平中心线
+
                 hori_line = spacer_region[height//2, :]
                 hori_diff = np.abs(np.diff(hori_line))
                 hori_threshold = 0.95 * np.max(hori_diff)
                 hori_edges = np.where(hori_diff > hori_threshold)[0]
-
                 # 垂直中心线
                 vert_line = spacer_region[:, width//2]
                 vert_diff = np.abs(np.diff(vert_line))
                 vert_threshold = 0.95 * np.max(vert_diff)
                 vert_edges = np.where(vert_diff > vert_threshold)[0]
-            
                 # 计算外径（取水平/垂直方向的最大跨度）
-                outer_h = hori_edges[-3] - hori_edges[2] if len(hori_edges) >= 4 else 0
-                outer_v = vert_edges[-3] - vert_edges[2] if len(vert_edges) >= 4 else 0
+                outer_h = hori_edges[-1] - hori_edges[0] if len(hori_edges) >= 2 else x2-x1
+                outer_v = vert_edges[-1] - vert_edges[0] if len(vert_edges) >= 2 else y2-y1
                 outer_diameter_pixels = max(outer_h, outer_v)
                 d_outer_mm = outer_diameter_pixels * RECT_LENGTH_PER_PIXEL
 
@@ -344,10 +492,10 @@ class ObjectMeasurement:
                         print("内径计算成功")
                     else:
                         # 备用方案：使用外径比例估算
-                        inner_diameter_pixels = outer_diameter_pixels * 0.7
+                        inner_diameter_pixels = outer_diameter_pixels * 0.5
                 else:
                     # 当无法检测跳变时使用备用方案
-                    inner_diameter_pixels = outer_diameter_pixels * 0.7
+                    inner_diameter_pixels = outer_diameter_pixels * 0.5
             
                 d_inner_mm = inner_diameter_pixels * RECT_LENGTH_PER_PIXEL
                 
@@ -363,22 +511,7 @@ class ObjectMeasurement:
                     image_show = resize_image_by_scale(image_show, 1)
                     cv2.imshow("spacer", image_show)
                     print(f"垫片{target_id}测量结果: 外径={d_outer_mm:.2f}mm, 内径={d_inner_mm:.2f}mm, 区域={zone_num}")
-
-                """           
-                # OTSU二值化
-                _, binary = cv2.threshold(spacer_region, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-                
-                # 显示图像
-                image_show = binary.copy()
-                cv2.rectangle(image_show, (0, 0), (binary.shape[1] - 1, binary.shape[0] - 1), (0, 255, 0), 2)
-                cv2.circle(image_show, tuple(center.astype(int)), 5, (0, 0, 255), -1)
-                cv2.putText(image_show, f"ID: {target_id}", tuple(center.astype(int)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
-                image_show = resize_image_by_scale(image_show, 2)
-                cv2.imshow("spacer", image_show)
-                """
-
-                
-                
+                                
                 spacer = DetectedObject(
                     target_id=target_id,
                     class_id=2,
