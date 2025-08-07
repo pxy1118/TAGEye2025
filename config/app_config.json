@@ -1,11 +1,11 @@
 {
-    "model_path": "yolov8/best.pt",
+    "model_path": "yolov8/best_1920.pt",
     "round_table_model_path": "yolov8/round_table/best.pt",
     "result_file_path": "resources/data/result.txt",
     "camera": {
         "color_resolution": [1920, 1080],
         "depth_resolution": [640, 480],
-        "fps": 30
+        "fps": 100
     },
     "video": {
         "enabled": true,
@@ -20,10 +20,6 @@
         "referee_box_ip": "192.168.1.66",
         "referee_box_port": 6666,
         "team_name": "TAGEye"
-    },
-    "ui": {
-        "update_interval": 80,
-        "auto_stop_seconds": 3
     },
     "debug": true
 }

@@ -1,4 +1,3 @@
 START
-Goal_ID=1;Goal_A=5.5;Goal_B=73.5;Goal_C=1
-Goal_ID=2;Goal_A=9.9;Goal_B=22.0;Goal_C=6
+Goal_ID=1;Goal_A=53.4;Goal_B=153.9;Goal_C=2
 END

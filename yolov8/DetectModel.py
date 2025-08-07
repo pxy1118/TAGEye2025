@@ -21,7 +21,7 @@ class DetectModel:
 
     def track(self, image):
         self.results = self.model.track(
-            source=image, persist=True, iou=0.6, tracker=r"/home/nvidia/codeDir/robocup/TAGEye/yolov8/botsort.yaml"
+            source=image, persist=True, iou=0.6, er="yolov8/botsort.yaml"
         )
 
     def get_predict_pic(self):

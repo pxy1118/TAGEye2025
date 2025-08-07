@@ -23,7 +23,7 @@ from src.detection.detect_model import DetectModel
 from src.detection.table_detector import TableDetector 
 from src.measurement.object_measurement import ObjectMeasurement, DetectedObject
 from src.communication.referee_communicator import RefereeBoxCommunicator
-
+import time
 class MainWindowController:
     """主窗口控制器类，处理UI事件和业务逻辑"""
 
@@ -82,6 +82,9 @@ class MainWindowController:
 
         # 初始化各个组件
         self._init_components()
+        self._open_cam()
+        time.sleep(0.5)
+        self._start_round_detection()
 
     def _connect_signals(self):
         """连接UI信号与槽"""
@@ -127,7 +130,6 @@ class MainWindowController:
                     color_image = self.cam_control.get_color_frame()
                     if color_image is not None:
                         self.model.predict(color_image)
-                print("*************successfully loaded models*************")
                 if self.round_table_model and self.cam_control:
                     color_image = self.cam_control.get_color_frame()
                     if color_image is not None:
@@ -150,7 +152,7 @@ class MainWindowController:
 
         # 创建定时器更新UI显示
         self.show_pic_timer = QTimer()
-        self.show_pic_timer.setInterval(30)  # 30ms更新一次，约33FPS
+        self.show_pic_timer.setInterval(1000) 
         self.show_pic_timer.timeout.connect(self._show_pic_timer_func)
         self.show_pic_timer.start()
 
@@ -255,14 +257,13 @@ class MainWindowController:
     
         # 计算每个相邻顶点对的距离（欧氏距离）
         distances = np.linalg.norm(diffs, axis=1)
-    
+        print("相邻顶点距离:", distances)
+
+
         # 计算方差
         variance = np.var(distances)
     
-        # 输出结果
-        print(f"相邻顶点距离: {distances}")
-        print(f"距离的方差: {variance}")
-    
+        print("相邻顶点距离方差:", variance)
         return variance
     def _process_image(self, image):
         """
@@ -275,7 +276,7 @@ class MainWindowController:
             成功标志，结果图像，螺栓字典，垫片字典
         """
         # 目标检测
-        self.model.predict(image)
+        self.model.track(image)
         ret = self.model.results
 
         # 获取检测结果
@@ -297,13 +298,11 @@ class MainWindowController:
         table_corners = None
         # 检测桌面并进行透视变换
         if self.perspective_matrix is None:
-            self.cam_control.is_pcd_output = True
-            pcd = self.cam_control.get_pcd_color_frame()
             distance_variance = 10000000
             distance_variance_k = -1
             table_corners_use = None
             perspective_matrix_use = None 
-            for k in range(120, 201, 1) :
+            for k in range(120, 241, 1) :
                 success, table_corners, perspective_matrix = (
                     self.table_detector.find_square_table(image, threshold=k)
                 )
@@ -314,7 +313,8 @@ class MainWindowController:
                         distance_variance_k = k
                         table_corners_use = table_corners
                         perspective_matrix_use = perspective_matrix
-                        print(f"当前最小方差: {distance_variance}，阈值: {k}")
+                else:
+                    break
             # 如果方桌检测失败，使用原始图像
             if distance_variance_k == -1:
                 print("未检测到方桌，使用原始图像")
@@ -325,7 +325,7 @@ class MainWindowController:
             self.table_detector.find_square_table(image, threshold=distance_variance_k)
         import cv2
         warped_image = cv2.warpPerspective(
-            image, self.perspective_matrix, (1000, 1000)
+            image, self.perspective_matrix, (1100, 1100)
         )
        
         # 处理检测到的目标
@@ -429,7 +429,7 @@ class MainWindowController:
             self.best_bolt = self.bolt_dict.copy()
             self.best_spacer = self.spacer_dict.copy()
 
-        return True, result_image, self.bolt_dict, self.spacer_dict
+        return True, result_image, self.best_bolt, self.best_spacer
 
     def _output_results(self, bolt_dict, spacer_dict):
         """

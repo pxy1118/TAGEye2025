@@ -54,7 +54,7 @@ class DetectModel:
             self.results = self.model.predict(source=image, show=False, save=False, iou=0.8)
             t2 = time.time()
             self.time_cost = {
-                "inference": (t2 - t1) * 1000,  # 转换为毫秒
+                "inference": (t2 - t1) * 1000,
             }
             return self.results
         except Exception as e:
@@ -62,7 +62,9 @@ class DetectModel:
             return None
 
     def track(self, image, tracker="botsort.yaml"):
-        return self.predict(image)
+        return self.model.track(
+            source=image, persist=True, iou=0.6, tracker="yolov8/botsort.yaml"
+        )
 
     def get_predict_pic(self):
         """

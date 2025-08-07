@@ -90,7 +90,7 @@ class CameraInstance:
                 OBSensorType.COLOR_SENSOR
             )
             color_profile = profile_list.get_video_stream_profile(
-                640, 480, OBFormat.RGB, 30
+                1920, 0, OBFormat.RGB, 30
             )
             self.config.enable_stream(color_profile)
 

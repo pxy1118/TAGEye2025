@@ -13,9 +13,8 @@ from utils.custom_timer import CustomTimer
 from utils.image_utils import resize_image_by_scale
 
 RECT_TABLE_LENGTH = 550  
-PTable_Len = 1000 
+PTable_Len = 1100 
 RECT_LENGTH_PER_PIXEL = RECT_TABLE_LENGTH / PTable_Len  
-
 class DetectedObject:
     """检测到的目标对象类"""
 
@@ -120,10 +119,7 @@ class ObjectMeasurement:
         # 计算质心
         centroid = np.mean(xy, axis=0)
 
-        if table_type == 0:
-            zone_num =  self.cal_zone(centroid,warped_image)
-        else:
-            zone_num = None  # 处理其他table_type的情况
+        zone_num =  self.cal_zone(centroid,warped_image,table_type)
 
         # 将点减去质心以中心化数据
         centered_polygon = xy - centroid
@@ -302,7 +298,7 @@ class ObjectMeasurement:
         
         return np.array(gray_values), np.array(positions)
     
-    def find_jump_points(self, gray_values, positions, threshold_ratio=0.2):
+    def find_jump_points(self, gray_values, positions, threshold_ratio=0.25):
         """
         在灰度值数组中寻找跳变点
         
@@ -318,7 +314,6 @@ class ObjectMeasurement:
         # 计算灰度差分
         gray_diff = np.diff(gray_values)
         abs_diff = np.abs(gray_diff)
-        
         # 设置跳变阈值
         max_diff = np.max(abs_diff)
         threshold = max_diff * threshold_ratio
@@ -364,13 +359,57 @@ class ObjectMeasurement:
                 short_axis_length_pic, sap1, sap2 = self.find_furthest_intersection(
                     xy, short_axis_direction
                 )
+                if long_axis_length_pic < 30:
+                    # 在质心周围采样灰度值并寻找跳变点
+                    radius = 8          # 可根据实际图像分辨率调整
+                    search_roi = gray_image[
+                        max(0, int(centroid[1]) - radius): int(centroid[1]) + radius,
+                        max(0, int(centroid[0]) - radius): int(centroid[0]) + radius
+                    ]
+                    sobelx = cv2.Sobel(search_roi, cv2.CV_64F, 1, 0, ksize=3)  # x 方向梯度
+                    sobely = cv2.Sobel(search_roi, cv2.CV_64F, 0, 1, ksize=3)  # y 方向梯度
+
+                    mag = np.sqrt(sobelx**2 + sobely**2)
+                    thresh = np.percentile(mag, 95)      
+                    mask = mag > thresh
+
+                    if np.any(mask):
+                        mean_dx = np.mean(sobelx[mask])
+                        mean_dy = np.mean(sobely[mask])
+                    
+                    new_short_dir = np.array([mean_dx, mean_dy])
+                    new_short_dir = new_short_dir / (np.linalg.norm(new_short_dir) + 1e-6)
+
+                    new_long_dir = np.array([-new_short_dir[1], new_short_dir[0]])
+                    
+                    # 用新方向重新计算长短轴
+                    long_axis_length_pic_new, lap1_new, lap2_new= self.find_furthest_intersection(
+                        xy, new_long_dir
+                    )
+                    short_axis_length_pic_new, sap1_new, sap2_new = self.find_furthest_intersection(
+                        xy, new_short_dir
+                    )
+                    print(long_axis_length_pic,long_axis_length_pic_new)
+                    if long_axis_length_pic_new < long_axis_length_pic:
+                        long_axis_length_pic = long_axis_length_pic_new
+                        short_axis_length_pic = short_axis_length_pic_new
+                        lap1, lap2 = lap1_new, lap2_new
+                        sap1, sap2 = sap1_new, sap2_new
+                    image_show = warped_image.copy()
+                    cv2.line(image_show, tuple(lap1.astype(int)), tuple(lap2.astype(int)), (0, 255, 0), 2)
+                    cv2.line(image_show, tuple(sap1.astype(int)), tuple(sap2.astype(int)), (0, 255, 0), 2)
+                    cv2.circle(image_show, tuple(centroid.astype(int)), 5, (0, 0, 255), -1)
+                    cv2.putText(image_show, f"ID: {target_id}", tuple(centroid.astype(int)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
+                    image_show = resize_image_by_scale(image_show, 1)
+                    cv2.imshow("bolt", image_show)
+                    cv2.waitKey(0)
+                           
                 if long_axis_length_pic is None or short_axis_length_pic is None:
                     return None
 
                 gray_values, positions = self.measure_along_line(
-                    gray_image, sap1, sap2, num_points=1000
+                    gray_image, sap1, sap2, num_points=30
                 )
-            
                 # 寻找跳变点
                 jump_points = self.find_jump_points(gray_values, positions)
             
@@ -383,8 +422,8 @@ class ObjectMeasurement:
                     bolt_width_pixels = max_jump - min_jump
                 else:
                     # 如果找不到足够的跳变点，使用原始测量值
-                    bolt_width_pixels = short_axis_length_pic
-                    print(f"螺栓{target_id}在短轴上检测到不足的跳变点，使用原始测量值")
+                    bolt_width_pixels = short_axis_length_pic * 0.5
+                    print(f"螺栓{target_id}在短轴上检测到不足的跳变点，使用经验测量值")
 
                 LENGTH_PER_PIXEL = (
                     RECT_LENGTH_PER_PIXEL 
@@ -403,7 +442,7 @@ class ObjectMeasurement:
 
                 goal_a = bolt_width_pixels * LENGTH_PER_PIXEL
                 goal_b = long_axis_length_pic * LENGTH_PER_PIXEL
-
+                 
                 # 创建螺栓对象
                 bolt = DetectedObject(
                     target_id=target_id,
@@ -441,7 +480,7 @@ class ObjectMeasurement:
                 xyxy_np[2:] += padding
                 x1, y1, x2, y2 = xyxy_np.astype(np.int32)
                 center = np.array([(x1 + x2) // 2, (y1 + y2) // 2], dtype=np.int32)
-                zone_num = self.cal_zone(center, warped_image)
+                zone_num = self.cal_zone(center, warped_image,table_type)
 
                 # 检查边界框是否超出图像范围
                 if (x1 < 0 or y1 < 0 or x2 > warped_image.shape[1] or y2 > warped_image.shape[0]):
@@ -475,20 +514,27 @@ class ObjectMeasurement:
 
                 # ===== 测量内径 =====
                 # 取中心区域（排除边缘干扰）
-                inner_region = spacer_region[height//4:3*height//4, width//4:3*width//4]
+                inner_region = spacer_region[height//8:7*height//8, width//8:7*width//8]
                 inner_height, inner_width = inner_region.shape
             
                 # 水平中心线跳变点
                 inner_hori = inner_region[inner_height//2, :]
                 inner_hori_diff = np.abs(np.diff(inner_hori))
-            
-                if len(inner_hori_diff) > 0:
-                    inner_threshold = 0.5 * np.max(inner_hori_diff)
-                    inner_edges = np.where(inner_hori_diff > inner_threshold)[0]
-                
+
+                # 垂直中心线跳变点
+                inner_vert = inner_region[:, inner_width//2]
+                inner_vert_diff = np.abs(np.diff(inner_vert))
+
+                if len(inner_hori_diff) > 0 and len(inner_vert_diff) > 0:
+                    inner_threshold_1 = 0.75 * np.max(inner_hori_diff)
+                    inner_edges_1 = np.where(inner_hori_diff > inner_threshold_1)[0]
+
+                    inner_threshold_2 = 0.75 * np.max(inner_vert_diff)
+                    inner_edges_2 = np.where(inner_vert_diff > inner_threshold_2)[0]
+
                     # 计算内径
-                    if len(inner_edges) >= 2:
-                        inner_diameter_pixels = inner_edges[-1] - inner_edges[0]
+                    if len(inner_edges_1) >= 2 and len(inner_edges_2) >= 2:
+                        inner_diameter_pixels = min(inner_edges_1[-1] - inner_edges_1[0], inner_edges_2[-1] - inner_edges_2[0])
                         print("内径计算成功")
                     else:
                         # 备用方案：使用外径比例估算
@@ -558,7 +604,45 @@ class ObjectMeasurement:
         region_id = row * cols + col + 1
     
         return region_id
-    def cal_zone(self,point: np.ndarray,warped_image: np.ndarray) -> int:
+    def _determine_type_r2(self, center_x, center_y, image_width, image_height):
+        """
+        根据质心的位置确定其所在的区域类型
+    
+        Args:
+            center_x: 质心x坐标（透视变换后的图像坐标系）
+            center_y: 质心y坐标（透视变换后的图像坐标系）
+            image_width: 透视变换后图像的宽度
+            image_height: 透视变换后图像的高度
+    
+        Returns:
+            区域ID（1-4）
+        """
+        # 将桌面划分为2*2的网格
+        cols = 2
+        rows = 2
+    
+        # 计算每个小区域的宽度和高度
+        cell_width = image_width / cols
+        cell_height = image_height / rows
+    
+        # 计算质心所在的列和行
+        col = int(center_x // cell_width)
+        row = int(center_y // cell_height)
+    
+        # 确保索引不越界（例如质心坐标等于image_width/image_height时）
+        col = min(col, cols - 1)
+        row = min(row, rows - 1)
+    
+        # 区域编号从1到4（左上角为1，右下角为3）attention!
+        region_id = row * cols + col + 1
+        
+        if region_id == 3:
+            region_id = 4
+        elif region_id == 4:
+            region_id = 3
+    
+        return region_id
+    def cal_zone(self,point: np.ndarray,warped_image: np.ndarray,table_type: int) -> int:
         """
         计算目标点所在的区域。
 
@@ -575,7 +659,10 @@ class ObjectMeasurement:
         # 计算目标点在透视变换后的图像中的坐标
         center_x, center_y = point
         # 根据目标点的位置确定其所在的区域类型
-        region_id = self._determine_type_r1(center_x, center_y, image_width, image_height)
+        if table_type == 0:
+            region_id = self._determine_type_r1(center_x, center_y, image_width, image_height)
+        else:
+            region_id = self._determine_type_r2(center_x, center_y, image_width, image_height)
         # 调试：打印区域编号
         if self.debug:
             print(f"区域编号: {region_id}")

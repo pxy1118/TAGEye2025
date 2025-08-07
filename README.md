@@ -12,7 +12,7 @@ TAGEye2025/
 │   ├── measurement/      # 尺寸测量
 │   ├── communication/    # 裁判系统通信
 │   └── ui_controllers/   # 界面控制器
-├── ui/                   # Qt Designer .ui 文件及生成代码
+├── ui/                   # Qt Designer .ui 文件
 ├── config/               # JSON 配置文件
 ├── resources/            # 模型、示例数据、视频等
 ├── utils/                # 辅助工具（定时器、图像转换等）
